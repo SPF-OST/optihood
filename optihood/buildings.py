@@ -144,7 +144,7 @@ class Building:
                     s["efficiency"] = np.nan
 
                 # PV feed-in limit as a share of the installed PV capacity (e.g. 0.6 for 60 %),
-                # only used with the optional constraint "pv feed-in limit"
+                # only used with the optional constraint "pv_feed_in_limit"
                 feed_in_limit = float(s[_ent.SolarLabels.feed_in_limit]) \
                     if hlpr.has_valid_value(s, _ent.SolarLabels.feed_in_limit) else np.nan
 
