@@ -205,6 +205,7 @@ class SolarLabels(StrEnumWithMethods):
     impact_cap = "impact_cap"
     roof_area = "roof_area"
     zenith_angle = "zenith_angle"
+    feed_in_limit = "feed_in_limit"
 
 
 class SolarTypes(StrEnumWithMethods):

@@ -143,6 +143,11 @@ class Building:
                 if 'efficiency' not in s.keys():
                     s["efficiency"] = np.nan
 
+                # PV feed-in limit as a share of the installed PV capacity (e.g. 0.6 for 60 %),
+                # only used with the optional constraint "pv feed-in limit"
+                feed_in_limit = float(s[_ent.SolarLabels.feed_in_limit]) \
+                    if hlpr.has_valid_value(s, _ent.SolarLabels.feed_in_limit) else np.nan
+
                 self.__nodesList.append(PV(s["label"], self.__buildingLabel,
                                            self.__busDict[s["to"] + '__' + self.__buildingLabel],
                                            float(s["peripheral_losses"]), float(s["latitude"]), float(s["longitude"]),
@@ -151,7 +156,8 @@ class Building:
                                            data_timeseries['gls'],
                                            data_timeseries['str.diffus'],
                                            data_timeseries['tre200h0'], float(s["capacity_min"]), float(s["capacity_max"]),
-                                           epc, base, env_capa, env_flow, varc, dispatchMode))
+                                           epc, base, env_capa, env_flow, varc, dispatchMode,
+                                           feed_in_limit=feed_in_limit))
 
                 self.__envParam[s["label"] + '__' + self.__buildingLabel] = envParam
 
