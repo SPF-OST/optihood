@@ -1,8 +1,16 @@
-from pyomo import environ as pyo
-from optihood._helpers import *
-from oemof.solph._plumbing import sequence
+import re as _re
+import typing as _tp
 from math import pi
+
+import oemof.solph as _solph
+from pyomo import environ as pyo
+from oemof.solph._plumbing import sequence
 from oemof.solph.constraints.flow_count_limit import limit_active_flow_count
+
+import optihood._helpers as _hlp
+import optihood.entities as _ent
+from optihood._helpers import *
+
 
 def dailySHStorageConstraint(om):
     """
@@ -349,3 +357,74 @@ def STCThermalCapacityConstraint(om, numBuildings):
                     pyo.Constraint(expr=expr2),
                 )
     return om
+
+
+def grid_feed_in_limit_constraint(
+        om: _solph.Model,
+        number_of_buildings: int,
+        limit_factor: float,
+) -> _solph.Model:
+    """
+    Limit the electricity fed into the grid to a share of the installed PV capacity.
+
+    For every building and every time step t:
+
+        P_feedin(t) <= limit_factor * P_PV,nom
+
+    Examples: Top40 uses limit_factor = 0.6, FlexPV50 uses limit_factor = 0.5.
+
+    P_PV,nom is the PV investment variable of each building. For a fixed PV size,
+    set capacity_min = capacity_max in the solar input.
+
+    Base version: one PV per building, buses not merged.
+    The model needs a curtailment path (excess sink on electricityProdBus). Without it,
+    the optimizer builds a smaller PV system to avoid the limit, or the model becomes
+    infeasible if the PV size is fixed.
+
+    :param om: oemof optimization model, built but not yet solved.
+    :param number_of_buildings: number of buildings in the energy network.
+    :param limit_factor: allowed feed-in as a share of P_PV,nom, with 0 < limit_factor <= 1.
+    :return: the optimization model with one constraint ``feed_in_limit_<building>`` per building.
+    :raises ValueError: if limit_factor is out of range.
+    """
+    if not 0 < limit_factor <= 1:
+        raise ValueError(f"limit_factor must be in (0, 1], got {limit_factor}")
+
+    for building_nr in range(1, number_of_buildings + 1):
+        building_label = _hlp.create_building_label(building_nr)
+        feed_in_flow = _find_feed_in_flow(om, building_label)
+        pv_flow = _find_pv_flow(om, building_label)
+        if feed_in_flow is None or pv_flow is None:
+            continue
+
+        pv_nominal = om.InvestmentFlowBlock.invest[pv_flow]
+
+        # Default arguments bind the values of this building (avoids late binding in the loop)
+        def feed_in_limit_rule(model, t, flow=feed_in_flow, p_nom=pv_nominal):
+            return model.flow[flow[0], flow[1], t] <= limit_factor * p_nom
+
+        setattr(
+            om,
+            f"feed_in_limit_{building_label}",
+            pyo.Constraint(om.TIMESTEPS, rule=feed_in_limit_rule),
+        )
+    return om
+
+
+def _find_feed_in_flow(om: _solph.Model, building_label: str) -> _tp.Optional[tuple[_tp.Any, _tp.Any]]:
+    """Return the feed-in flow (electricityBus -> excess sink) of a building, or None."""
+    bus_label = f"{_ent.BusTypes.electricityBus}__{building_label}"
+    sink_label = f"{_ent.BusesLabels.excess}{bus_label}"
+    # TODO (next steps): merged buses / EnergyNetworkGroup -> one feed-in point without building suffix
+    for inflow, outflow in om.flows:
+        if inflow.label == bus_label and outflow.label == sink_label:
+            return inflow, outflow
+    return None
+
+
+def _find_pv_flow(om: _solph.Model, building_label: str) -> _tp.Optional[tuple[_tp.Any, _tp.Any]]:
+    """Return the output flow of the PV source of a building (pv, pv1, pv2, ...), or None."""
+    pattern = _re.compile(rf"^{_ent.SolarTypes.pv}\d*__{building_label}$")
+    pv_flows = [(inflow, outflow) for inflow, outflow in om.flows if pattern.match(inflow.label)]
+    # TODO (next steps): more than one PV per building -> sum of the capacities
+    return pv_flows[0] if pv_flows else None
