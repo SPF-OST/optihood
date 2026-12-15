@@ -7,7 +7,6 @@ uv
 coverage
 pylint
 pytest
-pytest-check
 pytest-cov
 pytest-xdist
 
