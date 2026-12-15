@@ -22,7 +22,7 @@ jobs:
       PY_COLORS: "1"
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Remove old venv
         run: |
