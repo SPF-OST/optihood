@@ -151,3 +151,31 @@ def test_solved_number_matches_constant_series(tmp_path, monkeypatch):
         costs.append(network.calculate_costs()[1])
 
     _check.almost_equal(costs[0], costs[1], abs=1e-6)
+
+
+def _curtailment_flow(network) -> _pd.Series:
+    """Solved flow from the electricityProdBus into its curtailment sink (PV that is not used or fed in)."""
+    prod_bus = f"{_ent.BusTypes.electricityProdBus}__{_sch.BUILDING_LABEL}"
+    curtailment_sink = f"excess{prod_bus}"
+    node_results = _solph.views.node(network._optimizationResults, prod_bus)
+    return node_results["sequences"][(prod_bus, curtailment_sink), "flow"]
+
+
+def test_solved_pv_is_curtailed_when_price_is_negative(tmp_path, monkeypatch):
+    """End-to-end: in hours with a negative price (feeding in costs money) PV goes to the curtailment sink, not to
+    the grid; in the other hours the PV is fed in as usual."""
+    negative_hours = [12, 13]
+    prices = [-0.05 if t in negative_hours else 0.10 for t in range(len(_SIMULATED_STEPS))]
+    network = _sch.build_network(_scenario_with_price_file(tmp_path, prices=prices), monkeypatch)
+
+    network.optimize(numberOfBuildings=1, solver=_SOLVER, options={_SOLVER: {}})
+
+    is_negative = _pd.Series([t in negative_hours for t in range(len(_SIMULATED_STEPS))])
+    feed_in = _feed_in_flow(network).reset_index(drop=True)
+    curtailed = _curtailment_flow(network).reset_index(drop=True)
+    with _check:
+        assert feed_in[is_negative].sum() == _pt.approx(0, abs=1e-6)
+    with _check:
+        assert curtailed[is_negative].sum() > 0
+    with _check:
+        assert feed_in[~is_negative].sum() > 0
