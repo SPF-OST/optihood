@@ -568,8 +568,12 @@ class TestProfileAndOtherDataReader:
         with check:
             assert error.group_contains(ValueError, match=_re.escape(str(time_index[1])))
 
-    def test_add_feed_in_price_last_inferred_point_not_required(self, tmp_path):
-        """unit test: boundary, the file ends at the last simulated step"""
+    def test_add_feed_in_price_file_may_end_at_last_simulated_step(self, tmp_path):
+        """unit test: boundary, the file ends at the last simulated step
+
+        The network time index has one extra point after the last simulated step (oemof infers the end of the last
+        interval). That point is not simulated, so the file needs no row for it.
+        """
         time_index = self._price_time_index(steps=1)
         path = tmp_path / "price.csv"
         self._write_price_file(path, time_index[:-1], [0.5])
