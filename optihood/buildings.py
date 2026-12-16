@@ -44,9 +44,19 @@ class Building:
     def getEnvParam(self):
         return self.__envParam
 
-    def addBus(self, data, opt, mergeLinkBuses, mergeHeatSourceSink, electricityImpact, clusterSize, includeCarbonBenefits):
+    def addBus(self, data, opt, mergeLinkBuses, mergeHeatSourceSink, electricityImpact, clusterSize, includeCarbonBenefits,
+               feed_in_price: pd.Series = None):
+        """Create the buses and their excess/shortage components from the buses table.
+
+        :param feed_in_price: optional time-varying feed-in price as cost (negative = revenue), one value per time step.
+            It replaces the number in 'excess costs' of the electricityBus row.
+        """
         # Create Bus objects from buses table
         for i, b in data.iterrows():
+                use_price_series = False
+                if feed_in_price is not None and b["label"] == "electricityBus":
+                    use_price_series = True
+
                 if (mergeLinkBuses and b["label"] in self.__linkBuses) or (mergeHeatSourceSink and b["label"] in self.__heatSourceSinkBuses):
                     label = b["label"]
                 else:
@@ -57,7 +67,8 @@ class Building:
                     self.__nodesList.append(bus)
                     self.__busDict[label] = bus
                     if opt=='costs':
-                        if not clusterSize: varcost=float(b["excess costs"])
+                        if use_price_series: varcost=feed_in_price
+                        elif not clusterSize: varcost=float(b["excess costs"])
                         else:
                             varcost = None
                             for d in clusterSize:
@@ -77,7 +88,7 @@ class Building:
                                         variable_costs=varcost
                                     )}))
                         # add the excess production cost to self.__costParam
-                        self.__costParam["excess"+label] = float(b["excess costs"])
+                        self.__costParam["excess"+label] = feed_in_price if use_price_series else float(b["excess costs"])
                     if "shortage" in b:
                         if b["shortage"]:
                             self.__nodesList.append(
