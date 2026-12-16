@@ -3,6 +3,7 @@ import unittest as _ut
 import pytest as _pt
 
 import logging as _log
+import re as _re
 import numpy as _np
 import pandas as _pd
 
@@ -11,6 +12,7 @@ import optihood.IO.writers as wr
 import optihood.energy_network as en
 import optihood.entities as ent
 import tests.xls_helpers as xlsh
+from pytest_check import check
 
 _CSV_DIR_PATH = xlsh.ROOT_DATA_DIR / "CSVs" / "basic_example_CSVs"
 _input_data_dir = xlsh.ROOT_DATA_DIR / "excels" / "basic_example"
@@ -462,3 +464,174 @@ class TestProfileAndOtherDataReader:
             with _pt.raises(FileNotFoundError):
                 ior.ProfileAndOtherDataReader().maybe_add_cop_profiles(nodal_data, {}, None)
             assert "Error in COP profile file path:" in caplog.text
+
+    # ---- time-varying feed-in price (excess costs holds a file path) ----
+
+    @staticmethod
+    def _price_time_index(steps: int = 4) -> _pd.DatetimeIndex:
+        """Network time index: the simulated steps plus the inferred last point."""
+        return _pd.date_range("2018-01-01 00:00", periods=steps + 1, freq="h")
+
+    @staticmethod
+    def _write_price_file(path, timestamps, prices, column=ent.FEED_IN_PRICE_COLUMN):
+        """Write a price file in the documented format."""
+        _pd.DataFrame({"timestamp": _pd.DatetimeIndex(timestamps).strftime("%d.%m.%Y %H:%M"), column: prices}
+                      ).to_csv(path, sep=";", index=False)
+
+    @staticmethod
+    def _buses(rows) -> dict:
+        """nodal data with a buses sheet; rows are (label, building, excess, excess costs)."""
+        return {ent.NodeKeys.buses: _pd.DataFrame(
+            rows, columns=[ent.BusesLabels.label, ent.BusesLabels.building, ent.BusesLabels.excess,
+                           ent.BusesLabels.excess_costs])}
+
+    def test_add_feed_in_price_reads_series(self, tmp_path):
+        """unit test: price becomes cost (sign flipped), indexed by the simulated steps only"""
+        time_index = self._price_time_index()
+        path = tmp_path / "price.csv"
+        self._write_price_file(path, time_index[:-1], [0.1, 0.2, 0.3, 0.4])
+        nodal = self._buses([("electricityBus", 1, 1, str(path)), ("electricityBus", 2, 1, -0.09)])
+
+        result = ior.ProfileAndOtherDataReader().add_feed_in_price(nodal, {}, time_index)
+
+        series = result[ent.NodesDataKeys.feed_in_price]
+        with check:
+            assert list(series) == [1]
+        with check:
+            assert series[1].tolist() == [-0.1, -0.2, -0.3, -0.4]
+        with check:
+            assert series[1].index.equals(time_index[:-1])
+
+    def test_add_feed_in_price_without_path_gives_empty_dict(self):
+        """unit test: numbers keep working, key is always present"""
+        nodal = self._buses([("electricityBus", 1, 1, -0.09), ("gridBus", 1, 0, 0)])
+        result = ior.ProfileAndOtherDataReader().add_feed_in_price(nodal, {}, self._price_time_index())
+        assert result[ent.NodesDataKeys.feed_in_price] == {}
+
+    def test_add_feed_in_price_numeric_text_is_no_path(self):
+        """unit test: a number stored as text is not a path"""
+        nodal = self._buses([("electricityBus", 1, 1, "-0.09")])
+        result = ior.ProfileAndOtherDataReader().add_feed_in_price(nodal, {}, self._price_time_index())
+        assert result[ent.NodesDataKeys.feed_in_price] == {}
+
+    def test_add_feed_in_price_drops_rows_outside_period(self, tmp_path):
+        """unit test: rows before and after the simulated period are ignored"""
+        time_index = self._price_time_index()
+        path = tmp_path / "price.csv"
+        self._write_price_file(path, _pd.date_range("2017-12-31 22:00", periods=10, freq="h"), list(range(10)))
+        nodal = self._buses([("electricityBus", 1, 1, str(path))])
+        result = ior.ProfileAndOtherDataReader().add_feed_in_price(nodal, {}, time_index)
+        assert result[ent.NodesDataKeys.feed_in_price][1].tolist() == [-2.0, -3.0, -4.0, -5.0]
+
+    def test_add_feed_in_price_missing_file_raises(self, caplog, tmp_path):
+        """unit test"""
+        nodal = self._buses([("electricityBus", 1, 1, str(tmp_path / "no_such_file.csv"))])
+        with caplog.at_level(_log.ERROR):
+            with _pt.raises(FileNotFoundError):
+                ior.ProfileAndOtherDataReader().add_feed_in_price(nodal, {}, self._price_time_index())
+            assert "Error in feed-in price file path" in caplog.text
+
+    def test_add_feed_in_price_missing_column_raises(self, caplog, tmp_path):
+        """unit test: the message lists the columns found"""
+        time_index = self._price_time_index()
+        path = tmp_path / "price.csv"
+        self._write_price_file(path, time_index[:-1], [1, 2, 3, 4], column="other column")
+        nodal = self._buses([("electricityBus", 1, 1, str(path))])
+        with caplog.at_level(_log.ERROR):
+            with _pt.raises(ExceptionGroup) as error:
+                ior.ProfileAndOtherDataReader().add_feed_in_price(nodal, {}, time_index)
+            assert error.group_contains(ValueError, match="other column")
+            assert ent.FEED_IN_PRICE_COLUMN in caplog.text
+
+    def test_add_feed_in_price_duplicate_timestamp_raises(self, tmp_path):
+        """unit test"""
+        time_index = self._price_time_index()
+        path = tmp_path / "price.csv"
+        self._write_price_file(path, list(time_index[:-1]) + [time_index[1]], [1, 2, 3, 4, 5])
+        nodal = self._buses([("electricityBus", 1, 1, str(path))])
+        with _pt.raises(ExceptionGroup) as error:
+            ior.ProfileAndOtherDataReader().add_feed_in_price(nodal, {}, time_index)
+        assert error.group_contains(ValueError, match=f"duplicates were found, e.g. the timestamp {time_index[1]}")
+
+    def test_add_feed_in_price_missing_step_raises(self, tmp_path):
+        """unit test: message names the file, the first missing step and the count"""
+        time_index = self._price_time_index()
+        path = tmp_path / "price.csv"
+        self._write_price_file(path, [time_index[0], time_index[3]], [1, 2])
+        nodal = self._buses([("electricityBus", 1, 1, str(path))])
+        with _pt.raises(ExceptionGroup) as error:
+            ior.ProfileAndOtherDataReader().add_feed_in_price(nodal, {}, time_index)
+        with check:
+            assert error.group_contains(ValueError, match=_re.escape(str(path)))
+        with check:
+            assert error.group_contains(ValueError, match=_re.escape("2 simulated time step(s)"))
+        with check:
+            assert error.group_contains(ValueError, match=_re.escape(str(time_index[1])))
+
+    def test_add_feed_in_price_last_inferred_point_not_required(self, tmp_path):
+        """unit test: boundary, the file ends at the last simulated step"""
+        time_index = self._price_time_index(steps=1)
+        path = tmp_path / "price.csv"
+        self._write_price_file(path, time_index[:-1], [0.5])
+        nodal = self._buses([("electricityBus", 1, 1, str(path))])
+        result = ior.ProfileAndOtherDataReader().add_feed_in_price(nodal, {}, time_index)
+        assert result[ent.NodesDataKeys.feed_in_price][1].tolist() == [-0.5]
+
+    def test_add_feed_in_price_empty_or_text_price_raises(self, tmp_path):
+        """unit test"""
+        time_index = self._price_time_index()
+        empty = tmp_path / "empty.csv"
+        self._write_price_file(empty, time_index[:-1], [1, None, 3, 4])
+        text = tmp_path / "text.csv"
+        self._write_price_file(text, time_index[:-1], [1, "abc", 3, 4])
+        for path in (empty, text):
+            nodal = self._buses([("electricityBus", 1, 1, str(path))])
+            with _pt.raises(ExceptionGroup):
+                ior.ProfileAndOtherDataReader().add_feed_in_price(nodal, {}, time_index)
+
+    def test_add_feed_in_price_collects_all_problems(self, tmp_path):
+        """unit test: a duplicate, a missing step and an empty price are reported together"""
+        time_index = self._price_time_index(steps=6)
+        path = tmp_path / "price.csv"
+        steps = [time_index[0], time_index[0], time_index[1], time_index[2], time_index[4], time_index[5]]
+        self._write_price_file(path, steps, [1, 1, None, 3, 5, 6])
+        nodal = self._buses([("electricityBus", 1, 1, str(path))])
+        with _pt.raises(ExceptionGroup) as error:
+            ior.ProfileAndOtherDataReader().add_feed_in_price(nodal, {}, time_index)
+        with check:
+            assert len(error.value.exceptions) == 3
+        with check:
+            assert error.group_contains(ValueError, match="duplicates were found")
+        with check:
+            assert error.group_contains(ValueError, match="1 simulated time step")
+        with check:
+            assert error.group_contains(ValueError, match="price is empty")
+
+    def test_add_feed_in_price_other_bus_raises(self, caplog):
+        """unit test: names the bus and the building"""
+        nodal = self._buses([("gridBus", 2, 1, "price.csv")])
+        with caplog.at_level(_log.ERROR):
+            with _pt.raises(ValueError, match="gridBus.*building 2"):
+                ior.ProfileAndOtherDataReader().add_feed_in_price(nodal, {}, self._price_time_index())
+            assert "gridBus" in caplog.text
+
+    def test_add_feed_in_price_without_excess_is_read(self, tmp_path):
+        """unit test: 'excess' is not checked; the price is read and validated, the sink decides if it is used"""
+        time_index = self._price_time_index()
+        path = tmp_path / "price.csv"
+        self._write_price_file(path, time_index[:-1], [0.1, 0.2, 0.3, 0.4])
+        nodal = self._buses([("electricityBus", 1, 0, str(path))])
+        result = ior.ProfileAndOtherDataReader().add_feed_in_price(nodal, {}, time_index)
+        assert result[ent.NodesDataKeys.feed_in_price][1].tolist() == [-0.1, -0.2, -0.3, -0.4]
+
+    def test_add_feed_in_price_with_clustering_raises_before_reading(self):
+        """unit test: file does not exist, but the clustering error comes first"""
+        nodal = self._buses([("electricityBus", 1, 1, "no_such_file.csv")])
+        with _pt.raises(ValueError, match="clustering"):
+            ior.ProfileAndOtherDataReader().add_feed_in_price(nodal, {"2018-01-01": 3}, self._price_time_index())
+
+    def test_add_feed_in_price_number_with_clustering_unchanged(self):
+        """unit test"""
+        nodal = self._buses([("electricityBus", 1, 1, -0.09)])
+        result = ior.ProfileAndOtherDataReader().add_feed_in_price(nodal, {"2018-01-01": 3}, self._price_time_index())
+        assert result[ent.NodesDataKeys.feed_in_price] == {}

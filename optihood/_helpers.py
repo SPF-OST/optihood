@@ -1,3 +1,4 @@
+import logging
 import warnings
 import oemof
 import pandas as pd
@@ -71,3 +72,37 @@ def has_valid_value(s: dict, label: str) -> bool:
             and pd.notna(s[label])
             and s[label] not in ('x', 'X')
     )
+
+
+def feed_in_revenue(flow: pd.Series, price: float | pd.Series) -> float:
+    """Feed-in value of a flow into the grid, with the cost sign of the model (negative = revenue).
+
+    :param flow: feed-in flow per time step (kWh).
+    :param price: cost of the feed-in in CHF/kWh. A number is a constant cost, a Series holds one cost per time step
+        (the revenue of a feed-in price is negative).
+    :return: sum(flow) * price for a number, sum(flow * price) for a Series. The indices of flow and price are
+        ignored; they are matched by position.
+    :raises ValueError: if price is a Series with a different length than flow.
+    """
+    if isinstance(price, pd.Series):
+        if len(flow) != len(price):
+            raise ValueError(f"The feed-in price has {len(price)} values, but the feed-in flow has {len(flow)} "
+                             f"time steps.")
+        return float((flow.reset_index(drop=True) * price.reset_index(drop=True)).sum())
+
+    return float(flow.sum()) * float(price)
+
+
+def log_error(message: str, error_type: type[Exception] = ValueError) -> Exception:
+    """Log a message as an error and return the exception, without raising it.
+
+    Returning it lets the caller collect several problems and raise them together, for example
+    ``errors.append(log_error(...))`` followed by ``raise ExceptionGroup("found ...", errors)``. To raise at once,
+    use ``raise log_error(...)``.
+
+    :param message: the error message; it is logged and becomes the message of the exception.
+    :param error_type: type of the returned exception.
+    :return: the exception, not raised.
+    """
+    logging.error(message)
+    return error_type(message)

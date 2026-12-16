@@ -1,4 +1,7 @@
+import logging as _logging
+import pandas as _pd
 import pytest as _pt
+from pytest_check import check as _check
 
 import optihood._helpers as hlpr
 
@@ -76,3 +79,83 @@ def test_create_building_label_raises(building_info):
 ])
 def test_int_at_end_of_string(label, expected):
     assert hlpr.int_at_end_of_string(label) == expected
+
+
+def test_feed_in_revenue_float():
+    flow = _pd.Series([1.0, 2.0, 3.0])
+
+    result = hlpr.feed_in_revenue(flow, -0.09)
+
+    _check.almost_equal(result, -0.54)
+
+
+def test_feed_in_revenue_series():
+    flow = _pd.Series([1.0, 2.0, 3.0])
+    price = _pd.Series([-0.1, -0.2, -0.3])
+
+    result = hlpr.feed_in_revenue(flow, price)
+
+    _check.almost_equal(result, -1.4)
+
+
+def test_feed_in_revenue_series_other_index():
+    """The indices are ignored: the values are matched by position, nothing becomes NaN."""
+    flow = _pd.Series([1.0, 2.0, 3.0], index=_pd.date_range("2018-01-01", periods=3, freq="h"))
+    price = _pd.Series([-0.1, -0.2, -0.3], index=_pd.date_range("2019-06-01", periods=3, freq="h"))
+
+    result = hlpr.feed_in_revenue(flow, price)
+
+    _check.almost_equal(result, -1.4)
+
+
+def test_feed_in_revenue_length_mismatch_raises():
+    flow = _pd.Series([1.0, 2.0, 3.0])
+    price = _pd.Series([-0.1, -0.2])
+
+    with _pt.raises(ValueError, match="3 time steps"):
+        hlpr.feed_in_revenue(flow, price)
+
+
+def test_feed_in_revenue_empty():
+    result = hlpr.feed_in_revenue(_pd.Series([], dtype=float), _pd.Series([], dtype=float))
+
+    _check.equal(result, 0.0)
+
+
+def test_feed_in_revenue_positive_cost_value():
+    """A positive price value is a cost (negative feed-in price): the result is positive."""
+    flow = _pd.Series([2.0, 2.0])
+    price = _pd.Series([0.05, 0.10])
+
+    result = hlpr.feed_in_revenue(flow, price)
+
+    _check.almost_equal(result, 0.30)
+
+
+def test_feed_in_revenue_inputs_unchanged():
+    flow = _pd.Series([1.0, 2.0], index=_pd.date_range("2018-01-01", periods=2, freq="h"))
+    price = _pd.Series([-0.1, -0.2], index=_pd.date_range("2018-01-01", periods=2, freq="h"))
+    flow_before, price_before = flow.copy(), price.copy()
+
+    hlpr.feed_in_revenue(flow, price)
+
+    with _check:
+        _pd.testing.assert_series_equal(flow, flow_before)
+    with _check:
+        _pd.testing.assert_series_equal(price, price_before)
+
+
+def test_log_error_returns_exception_and_logs(caplog):
+    with caplog.at_level(_logging.ERROR):
+        error = hlpr.log_error("something is wrong")
+
+    with _check:
+        assert type(error) is ValueError
+    with _check:
+        assert str(error) == "something is wrong"
+    with _check:
+        assert "something is wrong" in caplog.text
+
+
+def test_log_error_other_type():
+    assert type(hlpr.log_error("missing", FileNotFoundError)) is FileNotFoundError
