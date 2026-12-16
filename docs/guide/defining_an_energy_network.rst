@@ -85,12 +85,52 @@ components. Each row of this excel sheet represents a bus node in the model.
     additional sink node is automatically added in this case to accept this excess flow. If set to 0 then the bus cannot
     have an excess flow.
 
-``excess costs`` (float)
+``excess costs`` (float or path)
     The associated cost of excess flow from a bus. Relevant only if ``excess`` is set to 1. Could be negative to denote
-    monetary gains such as in case of PV feed-in.
+    monetary gains such as in case of PV feed-in. For the ``electricityBus``, a path to a csv file with a time-varying
+    feed-in price can be given instead of a number (see :ref:`feed_in_price_file`).
 
 ``building`` (integer)
     Building number to which the bus belongs. Should be unique for each building.
+
+.. _feed_in_price_file:
+
+.. rubric:: Time-varying feed-in price
+
+Instead of a constant value, the ``excess costs`` of the ``electricityBus`` can hold the path to a csv file with the
+feed-in price for every time step. The path is used as written, so it is relative to the folder the script is run from
+(or absolute). It is allowed only for the ``electricityBus``; any other bus raises an error. The ``excess`` flag is not
+checked, so you can switch ``excess`` off for a scenario and keep the path: without excess there is no feed-in sink,
+and the price file is read and checked but not used.
+
+The file has the delimiter ``;`` and two columns::
+
+    timestamp;feed in price [CHF/kWh]
+    01.01.2018 00:00;0.0850
+    01.01.2018 01:00;0.0790
+    01.01.2018 02:00;0.0710
+
+``timestamp`` (format ``%d.%m.%Y %H:%M``)
+    One row for every simulated time step. Rows outside the simulated period are ignored. A missing time step, a
+    duplicate timestamp, a missing column or an empty price raises an error that names the file. If several of these
+    problems are found in one file, they are reported together (an ``ExceptionGroup``).
+
+``feed in price [CHF/kWh]`` (float)
+    The final price you receive for the fed-in electricity. A positive price is revenue. optihood changes the sign
+    itself, so do not enter the price as a negative cost as you would for a number in ``excess costs``.
+
+optihood uses the price as it is. Everything that sets the price is prepared by you outside optihood. For example, with
+the Top40 tariff the price is the spot-market price plus a bonus of 8 % plus the HKN (guarantee of origin) payment:
+
+.. math::
+
+    price(t) = (1 + 0.08) \cdot c_{energy}(t) + c_{HKN}
+
+where :math:`c_{energy}(t)` is the energy price of the time step and :math:`c_{HKN}` the HKN payment. Market prices are
+often given in CHF/MWh; divide them by 1000 to get CHF/kWh.
+
+A time-varying feed-in price is not supported with clustering yet (a ``ValueError`` is raised) and not with merged
+buses.
 
 commodity_sources
 ^^^^^^^^^^^^^^^^^
