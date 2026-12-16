@@ -74,16 +74,25 @@ def has_valid_value(s: dict, label: str) -> bool:
     )
 
 
-def feed_in_revenue(flow: pd.Series, price: float | pd.Series) -> float:
-    """Feed-in value of a flow into the grid, with the cost sign of the model (negative = revenue).
+def feed_in_revenue(node_results: dict, cost_param: dict, electricity_bus_label: str,
+                    excess_bus_label: str) -> float:
+    """Feed-in value of a building, with the cost sign of the model (negative = revenue).
 
-    :param flow: feed-in flow per time step (kWh).
-    :param price: cost of the feed-in in CHF/kWh. A number is a constant cost, a Series holds one cost per time step
-        (the revenue of a feed-in price is negative).
+    The feed-in flow and its price are taken from the results of the electricity bus and from the cost parameters.
+
+    :param node_results: results of the electricity bus, as returned by ``solph.views.node``; its "sequences" hold
+        the flow from the electricity bus to the excess bus.
+    :param cost_param: cost parameters of the network; the price of the feed-in is stored under the label of the
+        excess bus. A number is a constant cost in CHF/kWh, a Series holds one cost per time step (the revenue of a
+        feed-in price is negative).
+    :param electricity_bus_label: label of the electricity bus of the building.
+    :param excess_bus_label: label of the excess bus (the feed-in sink) of the building.
     :return: sum(flow) * price for a number, sum(flow * price) for a Series. The indices of flow and price are
-        ignored; they are matched by position.
-    :raises ValueError: if price is a Series with a different length than flow.
+        ignored; they are matched by position. TODO: match them by time stamp in the future.
+    :raises ValueError: if the price is a Series with a different length than the flow.
     """
+    flow = node_results["sequences"][(electricity_bus_label, excess_bus_label), "flow"]
+    price = cost_param[excess_bus_label]
     if isinstance(price, pd.Series):
         if len(flow) != len(price):
             raise ValueError(f"The feed-in price has {len(price)} values, but the feed-in flow has {len(flow)} "
