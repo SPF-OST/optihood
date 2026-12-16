@@ -19,6 +19,9 @@ ROOT_DATA_DIR = ROOT_DIR / "data"
 EXAMPLE_SCRIPT_DIR = ROOT_DATA_DIR / "examples"
 EXAMPLE_RESULTS_DIR = ROOT_DATA_DIR / "results"
 
+# Solver used by all tests that run an optimization. Change it here to switch it centrally.
+TEST_SOLVER = "gurobi"
+
 INPUT_FORMATS = ["excel", "csv"]
 ATOL = 1e-4
 
@@ -250,7 +253,7 @@ def define_and_optimize_network(
     excel_filename: str = "scenario.xls",
     csv_dirname: str = "scenario_csvs",
     dispatch_mode: bool = False,
-    solver: str = "gurobi"
+    solver: str = TEST_SOLVER
 ):
     """
     This helper function is used in pytest fixtures in E2E tests
