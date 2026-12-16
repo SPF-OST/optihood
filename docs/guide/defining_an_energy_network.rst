@@ -129,6 +129,12 @@ the Top40 tariff the price is the spot-market price plus a bonus of 8 % plus the
 where :math:`c_{energy}(t)` is the energy price of the time step and :math:`c_{HKN}` the HKN payment. Market prices are
 often given in CHF/MWh; divide them by 1000 to get CHF/kWh.
 
+A negative price means that feeding in costs money. If the ``electricityProdBus`` has an excess sink (``excess`` = 1),
+the optimizer curtails the PV production in these hours instead of feeding it in.
+
+When the optimization uses the environmental objective (``opt = env``), the price does not enter the objective: the
+feed-in sink is then costed by the environmental rule, as for a number.
+
 A time-varying feed-in price is not supported with clustering yet (a ``ValueError`` is raised) and not with merged
 buses.
 
