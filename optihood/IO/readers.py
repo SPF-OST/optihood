@@ -229,6 +229,8 @@ class ProfileAndOtherDataReader:
         # ====================================================
         # extract input data from CSVs
         # TODO: how would this change when getting data from an api connection?
+        # first, so that an unsupported combination (feed-in price file with clustering) fails before other work
+        nodal_data = self.add_feed_in_price(nodal_data, cluster_size, time_index)
         nodal_data = self.add_demand_profiles(nodal_data, cluster_size, num_buildings, time_index)
         nodal_data = self.add_electricity_impact(nodal_data, cluster_size, time_index)
         nodal_data = self.add_electricity_cost(nodal_data, cluster_size, time_index)
@@ -347,6 +349,117 @@ class ProfileAndOtherDataReader:
         nodesData["electricity_cost"] = df
 
         return nodesData
+
+    def add_feed_in_price(self, nodesData, cluster_size, time_index: _pd.DatetimeIndex):
+        """Read the time-varying feed-in price, if the 'excess costs' of an electricityBus holds a file path.
+
+        The price series are stored in nodesData[NodesDataKeys.feed_in_price] as a dict {building number: Series}, with
+        an entry only for buildings whose electricityBus row holds a path. The key is always present (an empty dict
+        if there is no path). A number in 'excess costs' is left alone and keeps working as before.
+
+        The 'excess' flag is not checked: 'excess' can be switched off for a scenario while the path stays in the
+        input. Without excess there is no sink, so the price is read and validated but not used.
+
+        :param nodesData: nodal data with the buses table.
+        :param cluster_size: clustering of days; a path together with clustering is not supported yet.
+        :param time_index: time index of the energy network, including its inferred last point.
+        :return: nodesData, with the key feed_in_price added.
+        :raises ValueError: for a path on another bus than electricityBus and for a path together with clustering.
+        :raises ExceptionGroup: for invalid price files (see _read_feed_in_price_file).
+        :raises FileNotFoundError: if the price file does not exist.
+        """
+        paths = {}
+        buses = nodesData[ent.NodeKeys.buses]
+        for _, row in buses.iterrows():
+            value = row[ent.BusesLabels.excess_costs]
+            if not self._is_file_path(value):
+                continue
+            label = row[ent.BusesLabels.label]
+            building = int(row[ent.BusesLabels.building])
+            if label != ent.BusTypes.electricityBus:
+                message = (f"A file path in 'excess costs' is only allowed for the {ent.BusTypes.electricityBus}, "
+                           f"but it is given for {label} of building {building}: {value}")
+                raise hlpr.log_error(message)
+            paths[building] = value
+
+        if paths and cluster_size:
+            message = "A time-varying feed-in price (file path in 'excess costs') is not supported with clustering yet."
+            raise hlpr.log_error(message)
+
+        nodesData[ent.NodesDataKeys.feed_in_price] = {
+            building: self._read_feed_in_price_file(path, time_index) for building, path in paths.items()}
+
+        return nodesData
+
+    @staticmethod
+    def _is_file_path(value) -> bool:
+        """True for a non-empty text that is not a number; numbers, numeric texts and NaN are no paths."""
+        if not isinstance(value, str) or not value.strip():
+            return False
+        try:
+            float(value)
+        except ValueError:
+            return True
+        return False
+
+    @staticmethod
+    def _read_feed_in_price_file(path: str, time_index: _pd.DatetimeIndex) -> _pd.Series:
+        """Read a feed-in price file and return it as cost per simulated time step.
+
+        The file has a ';' delimiter, a column 'timestamp' (format %d.%m.%Y %H:%M) and the column
+        'feed in price [CHF/kWh]' (ent.FEED_IN_PRICE_COLUMN) with the final feed-in price in CHF/kWh (positive =
+        revenue). Rows outside the simulated period are dropped.
+
+        :param path: path to the price file, relative to the working directory or absolute.
+        :param time_index: time index of the energy network, including its inferred last point, which is not
+            simulated and therefore not required in the file.
+        :return: the price multiplied by -1 (cost sign, negative = revenue), indexed by time_index[:-1].
+        :raises FileNotFoundError: if the file does not exist.
+        :raises ExceptionGroup: of ValueError, one for each problem found: missing columns, unreadable timestamps or
+            prices, duplicate timestamps, simulated time steps that are missing and empty prices. The checks that
+            need readable columns are not run if the columns are missing or unreadable.
+        """
+        if not _os.path.exists(path):
+            _log.error("Error in feed-in price file path")
+            raise FileNotFoundError(path)
+
+        def error(text: str) -> Exception:
+            return hlpr.log_error(f"Error in feed-in price file {path}: {text}")
+
+        errors = []
+        prices = None
+        df = _pd.read_csv(path, delimiter=";")
+        missing_columns = [c for c in ("timestamp", ent.FEED_IN_PRICE_COLUMN) if c not in df.columns]
+        if missing_columns:
+            errors.append(error(f"column(s) {missing_columns} not found, the file has the columns {list(df.columns)}"))
+        else:
+            try:
+                df.index = _pd.to_datetime(df["timestamp"], format="%d.%m.%Y %H:%M")
+                prices = _pd.to_numeric(df[ent.FEED_IN_PRICE_COLUMN])
+            except (ValueError, TypeError) as e:
+                errors.append(error(f"the timestamps (format %d.%m.%Y %H:%M) or the prices cannot be read: {e}"))
+
+        # the checks below need readable columns
+        if prices is not None:
+            simulated_steps = time_index[:-1]
+            prices = prices[(prices.index >= simulated_steps[0]) & (prices.index <= simulated_steps[-1])]
+
+            duplicated = prices.index.duplicated()
+            if duplicated.any():
+                errors.append(error(f"duplicates were found, e.g. the timestamp {prices.index[duplicated][0]}"))
+                prices = prices[~duplicated]
+            missing_steps = simulated_steps.difference(prices.index)
+            if len(missing_steps):
+                errors.append(error(f"{len(missing_steps)} simulated time step(s) are missing, "
+                                    f"the first is {missing_steps[0]}"))
+            prices = prices.reindex(simulated_steps)
+            if prices.isna().any():
+                errors.append(error(f"the price is empty for the time step {prices.index[prices.isna()][0]}"))
+
+        if errors:
+            raise ExceptionGroup(f"Error in feed-in price file {path}: found {len(errors)} error(s)", errors)
+
+        return -prices.astype(float)
 
     def add_electricity_impact(self, nodesData, cluster_size, time_index: _pd.DatetimeIndex):
         electricityImpact = self.get_values_from_dataframe(

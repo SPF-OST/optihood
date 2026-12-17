@@ -62,6 +62,15 @@ class BusesLabels(StrEnumWithMethods):
     active = "active"
 
 
+# Column of the feed-in price file: the final feed-in price in CHF/kWh (positive = revenue).
+FEED_IN_PRICE_COLUMN = "feed in price [CHF/kWh]"
+
+
+class NodesDataKeys(StrEnumWithMethods):
+    """Keys of time series that the readers add to the nodes data (besides the input sheets)."""
+    feed_in_price = "feed_in_price"
+
+
 class BusTypes(StrEnumWithMethods):
     naturalGasBus = "naturalGasBus"
     gridBus = "gridBus"
@@ -205,6 +214,7 @@ class SolarLabels(StrEnumWithMethods):
     impact_cap = "impact_cap"
     roof_area = "roof_area"
     zenith_angle = "zenith_angle"
+    feed_in_limit = "feed_in_limit"
 
 
 class SolarTypes(StrEnumWithMethods):

@@ -219,6 +219,9 @@ def _maybeRunPytest(arguments, testResultsDirPath):
             "--cov=optihood",
             f"--cov-report=html:{testResultsDirPath / 'coverage-html'}",
             f"--cov-report=lcov:{testResultsDirPath / 'coverage.lcov'}",
+            "--cov-report=term-missing",
+            "--cov-branch",
+            "--durations=10",
             # "--cov-report=term",
             # f"--html={testResultsDirPath / 'report' / 'report.html'}",
         ]

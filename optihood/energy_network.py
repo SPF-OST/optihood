@@ -357,9 +357,11 @@ class EnergyNetworkClass(solph.EnergySystem):
             i = int(buildingLabel[8:])
             if mergeLinkBuses: b.linkBuses(busesToMerge=mergeBuses)
             if i == 1:
-                busDictBuilding1 = b.addBus(data["buses"][data["buses"]["building"] == i], opt, mergeLinkBuses, mergeHeatSourceSink, data["electricity_impact"], clusterSize, includeCarbonBenefits)
+                busDictBuilding1 = b.addBus(data["buses"][data["buses"]["building"] == i], opt, mergeLinkBuses, mergeHeatSourceSink, data["electricity_impact"], clusterSize, includeCarbonBenefits,
+                                         data.get(_ent.NodesDataKeys.feed_in_price, {}).get(i))
             else:
-                b.addBus(data["buses"][data["buses"]["building"] == i], opt, mergeLinkBuses, mergeHeatSourceSink, data["electricity_impact"], clusterSize, includeCarbonBenefits)
+                b.addBus(data["buses"][data["buses"]["building"] == i], opt, mergeLinkBuses, mergeHeatSourceSink, data["electricity_impact"], clusterSize, includeCarbonBenefits,
+                                         data.get(_ent.NodesDataKeys.feed_in_price, {}).get(i))
             if (mergeLinkBuses or mergeHeatSourceSink) and i!=1:
                 if mergeLinkBuses: merge = 'links'
                 if mergeHeatSourceSink: merge = 'heatSourceSink'
@@ -459,6 +461,10 @@ class EnergyNetworkClass(solph.EnergySystem):
                 if c.lower() == 'totalpvcapacity':
                     self._optimizationModel = totalPVCapacityConstraint(self._optimizationModel, numberOfBuildings)
                     logging.info(f"Optional constraint {c} successfully added to the optimization model")
+                if c.lower() == "pv_feed_in_limit":
+                    # requires the column "feed_in_limit" in the solar input (pv rows), e.g. 0.6 for 60 %
+                    self._optimizationModel = grid_feed_in_limit_constraint(self._optimizationModel, numberOfBuildings)
+
         # constraint on elRod combined with HPs:
         if not np.isnan(self.__elRodEff):
             self._optimizationModel = electricRodCapacityConstaint(self._optimizationModel, numberOfBuildings)
@@ -808,8 +814,9 @@ class EnergyNetworkClass(solph.EnergySystem):
             # Feed-in electricity cost (value will be in negative to signify monetary gain...)
             if ((mergeLinkBuses and buildingLabel=='Building1') or not mergeLinkBuses) and \
                     (((electricityBusLabel, excessElectricityBusLabel), "flow") in solph.views.node(self._optimizationResults, electricityBusLabel)["sequences"]):
-                self.__feedIn[buildingLabel] = sum(solph.views.node(self._optimizationResults, electricityBusLabel)
-                                                   ["sequences"][(electricityBusLabel, excessElectricityBusLabel), "flow"]) * self.__costParam[excessElectricityBusLabel]
+                self.__feedIn[buildingLabel] = hlpr.feed_in_revenue(
+                    solph.views.node(self._optimizationResults, electricityBusLabel), self.__costParam,
+                    electricityBusLabel, excessElectricityBusLabel)
             else: # in case of merged links feed in for all buildings except Building1 is set to 0 (to avoid repetition)
                 self.__feedIn[buildingLabel] = 0
             if mergeLinkBuses and ("electricity" in self._mergeBuses or "electricityInBus" in self._mergeBuses):

@@ -8,7 +8,7 @@ import pvlib
 class PV(solph.components.Source):
     def __init__(self, label, buildingLabel, outputs, peripheral_losses, latitude, longitude,
                  pv_tilt, pv_efficiency, roof_area, zenith_angle, pv_azimuth, irradiance_global, irradiance_diffuse, temp_amb_pv, capacityMin,
-                 capacityMax, epc, base, env_capa, env_flow, varc, dispatchMode):
+                 capacityMax, epc, base, env_capa, env_flow, varc, dispatchMode, feed_in_limit=np.nan):
         # Creation of a df with 3 columns
         data = self.computePvSolarPosition(irradiance_diffuse, irradiance_global, latitude, longitude, pv_azimuth,
                                            pv_tilt, temp_amb_pv)
@@ -24,7 +24,8 @@ class PV(solph.components.Source):
                          'minimum':capacityMin,
                          'maximum':capacityMax,
                          'custom_attributes': {'env_per_capa': env_capa, 'space': self.surface_used,
-                                              'roof_area': roof_area}}
+                                              'roof_area': roof_area,
+                                              'feed_in_limit': feed_in_limit}}
         else:
             investArgs={'ep_costs':epc,
                          'minimum':capacityMin,
@@ -32,7 +33,8 @@ class PV(solph.components.Source):
                          'nonconvex':True,
                          'offset':base,
                          'custom_attributes': {'env_per_capa': env_capa, 'space': self.surface_used,
-                                              'roof_area': roof_area}}
+                                              'roof_area': roof_area,
+                                              'feed_in_limit': feed_in_limit}}
         super(PV, self).__init__(label=label + '__' + buildingLabel,
                                  outputs={outputs: solph.Flow(
                                      investment=solph.Investment(**investArgs),

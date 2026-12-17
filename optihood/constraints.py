@@ -1,8 +1,19 @@
-from pyomo import environ as pyo
-from optihood._helpers import *
-from oemof.solph._plumbing import sequence
+import logging
+import logging as _log
+import re as _re
+import typing as _tp
 from math import pi
+
+import numpy as _np
+import oemof.solph as _solph
+from pyomo import environ as pyo
+from oemof.solph._plumbing import sequence
 from oemof.solph.constraints.flow_count_limit import limit_active_flow_count
+
+import optihood._helpers as _hlp
+import optihood.entities as _ent
+from optihood._helpers import *
+
 
 def dailySHStorageConstraint(om):
     """
@@ -349,3 +360,100 @@ def STCThermalCapacityConstraint(om, numBuildings):
                     pyo.Constraint(expr=expr2),
                 )
     return om
+
+
+def grid_feed_in_limit_constraint(
+        om: _solph.Model,
+        number_of_buildings: int
+) -> _solph.Model:
+    """
+    Limit the electricity fed into the grid to a share of the installed PV capacity.
+
+    For every building with a feed-in limit and every time step t:
+
+        feed-in(t) <= feed_in_limit * installed PV capacity
+
+    feed_in_limit is read from the column ``feed_in_limit`` of the PV in the solar input
+    (e.g. Top40: 0.6, FlexPV50: 0.5). Buildings without a value are not limited.
+    The installed PV capacity (kWp) is the PV investment variable of the building.
+    For a fixed PV size, set capacity_min = capacity_max in the solar input.
+
+    Base version: one PV per building, buses not merged.
+    The model needs a curtailment path (excess sink on electricityProdBus). Without it,
+    the optimizer builds a smaller PV system to avoid the limit, or the model becomes
+    infeasible if the PV size is fixed.
+
+    :param om: oemof optimization model, built but not yet solved.
+    :param number_of_buildings: number of buildings in the energy network.
+
+    :return: the optimization model with one constraint ``feed_in_limit_<building>`` per limited building.
+
+    :raises ValueError: if a feed_in_limit is not in (0, 1].
+    """
+    no_pv_found = True
+    for building_nr in range(1, number_of_buildings + 1):
+        building_label = _hlp.create_building_label(building_nr)
+        pv_flow = _find_pv_flow(om, building_label)
+        if pv_flow is None:
+            continue
+        no_pv_found = False
+        feed_in_limit = getattr(om.flows[pv_flow].investment, _ent.SolarLabels.feed_in_limit, _np.nan)
+        if _np.isnan(feed_in_limit):
+            _log.error(f"No feed_in_limit found for {building_label}: PV feed-in limit not applied.")
+            continue
+        if not 0 < feed_in_limit <= 1:
+            raise ValueError(f"feed_in_limit of {building_label} must be in (0, 1], got {feed_in_limit}")
+
+        feed_in_flow = _find_feed_in_flow(om, building_label)
+        if feed_in_flow is None:
+            _log.warning(f"No feed-in flow found for {building_label}: PV feed-in limit not applied.")
+            continue
+        if not _has_curtailment_path(om, building_label):
+            _log.warning(
+                f"{building_label}: PV feed-in limit is active, but electricityProdBus has no excess sink. "
+                f"Set excess = 1 on electricityProdBus, otherwise the optimizer may build a smaller "
+                f"PV system or the model may become infeasible."
+            )
+
+        pv_capacity = om.InvestmentFlowBlock.invest[pv_flow]
+
+        # Default arguments bind the values of this building (avoids late binding in the loop)
+        def feed_in_limit_rule(model, t, flow=feed_in_flow, capacity=pv_capacity, limit=feed_in_limit):
+            return model.flow[flow[0], flow[1], t] <= limit * capacity
+
+        setattr(
+            om,
+            f"feed_in_limit_{building_label}",
+            pyo.Constraint(om.TIMESTEPS, rule=feed_in_limit_rule),
+        )
+        logging.info(f"Optional constraint pv_feed_in_limit successfully added to the optimization model for {building_label}")
+
+    if no_pv_found:
+        logging.error(f"Optional constraint pv_feed_in_limit selected and no PV found.")
+
+    return om
+
+
+def _find_feed_in_flow(om: _solph.Model, building_label: str) -> _tp.Optional[tuple[_tp.Any, _tp.Any]]:
+    """Return the feed-in flow (electricityBus -> excess sink) of a building, or None."""
+    bus_label = f"{_ent.BusTypes.electricityBus}__{building_label}"
+    sink_label = f"{_ent.BusesLabels.excess}{bus_label}"
+    # TODO (next steps): merged buses / EnergyNetworkGroup -> one feed-in point without building suffix
+    for inflow, outflow in om.flows:
+        if inflow.label == bus_label and outflow.label == sink_label:
+            return inflow, outflow
+    return None
+
+
+def _find_pv_flow(om: _solph.Model, building_label: str) -> _tp.Optional[tuple[_tp.Any, _tp.Any]]:
+    """Return the output flow of the PV source of a building (pv, pv1, pv2, ...), or None."""
+    pattern = _re.compile(rf"^{_ent.SolarTypes.pv}\d*__{building_label}$")
+    pv_flows = [(inflow, outflow) for inflow, outflow in om.flows if pattern.match(inflow.label)]
+    # TODO (next steps): more than one PV per building -> sum of the capacities
+    return pv_flows[0] if pv_flows else None
+
+
+def _has_curtailment_path(om: _solph.Model, building_label: str) -> bool:
+    """Return True if electricityProdBus of a building has an excess sink to curtail PV."""
+    sink_label = f"{_ent.BusesLabels.excess}{_ent.BusTypes.electricityProdBus}__{building_label}"
+    return any(outflow.label == sink_label for _, outflow in om.flows)

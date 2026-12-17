@@ -55,6 +55,45 @@ of the command line option.
 For more details on the different command line options which could be passed to the solver, we recommend you to have a
 look at the documentation of the respective solver.
 
+Optional constraints
+--------------------
+
+Additional constraints can be switched on with the ``optConstraints`` parameter of the ``optimize`` function. It takes a
+list of constraint names::
+
+    network.optimize(solver='gurobi', numberOfBuildings=numberOfBuildings, optConstraints=["pv_feed_in_limit"])
+
+PV feed-in limit
+^^^^^^^^^^^^^^^^
+
+Some grid operators limit the power that a PV system may feed into the grid to a share of its installed capacity, for
+example Top40 (60 %) or FlexPV50 (50 %). Production above this limit can still be used in the building or stored, and
+is curtailed only if neither is possible. The constraint ``pv_feed_in_limit`` models this for every building and every
+time step:
+
+.. math::
+
+    P_{feed-in}(t) \leq f \cdot P_{PV,installed}
+
+where :math:`f` is the share given in the column ``feed_in_limit`` of the PV in the solar sheet (e.g. 0.6 for 60 %)
+and :math:`P_{PV,installed}` is the installed PV capacity in kWp chosen by the optimizer. For a fixed PV size, set
+``capacity_min`` equal to ``capacity_max``. Buildings without a value in ``feed_in_limit`` are not limited.
+
+The constraint needs a way to curtail PV production. Set ``excess`` to 1 on ``electricityProdBus`` in the buses sheet,
+with a very small ``excess costs`` value (e.g. 0.0001), so that PV is only curtailed when necessary. Without the excess
+sink, the optimizer builds a smaller PV system to stay below the limit, or the model becomes infeasible if the PV size is fixed.
+A warning is logged when the ``pv_feed_in_limit`` constraint is activated without an excess sink for the curtailment.
+
+The limit can be combined with a time-varying feed-in price (see :ref:`feed_in_price_file`). The price only decides
+what the fed-in electricity earns; the limit is applied in the same way.
+
+Current limitations:
+
+* One PV per building.
+* Not supported with merged buses (``mergeLinkBuses=True``); a warning is logged and the limit is not applied.
+* If the optimizer builds no PV in a building, the installed PV capacity is 0 and no electricity can be fed into the grid
+  from that building, including electricity from other sources such as a CHP or a battery.
+
 Dispatch optimization
 ----------------------
 
