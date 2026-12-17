@@ -82,7 +82,7 @@ and :math:`P_{PV,installed}` is the installed PV capacity in kWp chosen by the o
 The constraint needs a way to curtail PV production. Set ``excess`` to 1 on ``electricityProdBus`` in the buses sheet,
 with a very small ``excess costs`` value (e.g. 0.0001), so that PV is only curtailed when necessary. Without the excess
 sink, the optimizer builds a smaller PV system to stay below the limit, or the model becomes infeasible if the PV size is fixed.
-A warning is logged in when the ``pv_feed_in_limit`` constraint is activated without an excess sink for the curtailment.
+A warning is logged when the ``pv_feed_in_limit`` constraint is activated without an excess sink for the curtailment.
 
 The limit can be combined with a time-varying feed-in price (see :ref:`feed_in_price_file`). The price only decides
 what the fed-in electricity earns; the limit is applied in the same way.

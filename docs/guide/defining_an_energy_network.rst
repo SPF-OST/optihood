@@ -317,7 +317,7 @@ the cost and environmental impact paramaters are described under transformers sh
 
 ``feed_in_limit`` (float, optional)
     Only for PV. Maximum power fed into the grid as a share of the installed PV capacity, e.g. 0.6 for 60 %. Used only
-    if the optional constraint ``pv_feed_in_limit`` is switched on (see :ref:`optimizing_the_energy_network`). Leave
+    if the optional constraint ``pv_feed_in_limit`` is switched on (see :ref:`guide/optimizing_the_energy_network:Optional constraints`). Leave
     empty for no limit.
 
 storages
