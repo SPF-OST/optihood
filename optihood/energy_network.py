@@ -464,7 +464,6 @@ class EnergyNetworkClass(solph.EnergySystem):
                 if c.lower() == "pv_feed_in_limit":
                     # requires the column "feed_in_limit" in the solar input (pv rows), e.g. 0.6 for 60 %
                     self._optimizationModel = grid_feed_in_limit_constraint(self._optimizationModel, numberOfBuildings)
-                    logging.info(f"Optional constraint {c} successfully added to the optimization model")
 
         # constraint on elRod combined with HPs:
         if not np.isnan(self.__elRodEff):

@@ -1,3 +1,4 @@
+import logging
 import logging as _log
 import re as _re
 import typing as _tp
@@ -389,13 +390,16 @@ def grid_feed_in_limit_constraint(
 
     :raises ValueError: if a feed_in_limit is not in (0, 1].
     """
+    no_pv_found = True
     for building_nr in range(1, number_of_buildings + 1):
         building_label = _hlp.create_building_label(building_nr)
         pv_flow = _find_pv_flow(om, building_label)
         if pv_flow is None:
             continue
+        no_pv_found = False
         feed_in_limit = getattr(om.flows[pv_flow].investment, _ent.SolarLabels.feed_in_limit, _np.nan)
         if _np.isnan(feed_in_limit):
+            _log.error(f"No feed_in_limit found for {building_label}: PV feed-in limit not applied.")
             continue
         if not 0 < feed_in_limit <= 1:
             raise ValueError(f"feed_in_limit of {building_label} must be in (0, 1], got {feed_in_limit}")
@@ -422,6 +426,11 @@ def grid_feed_in_limit_constraint(
             f"feed_in_limit_{building_label}",
             pyo.Constraint(om.TIMESTEPS, rule=feed_in_limit_rule),
         )
+        logging.info(f"Optional constraint pv_feed_in_limit successfully added to the optimization model for {building_label}")
+
+    if no_pv_found:
+        logging.error(f"Optional constraint pv_feed_in_limit selected and no PV found.")
+
     return om
 
 
