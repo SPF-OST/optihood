@@ -23,6 +23,8 @@ def create_scenario(
         tmp_path: _pl.Path,
         feed_in_limit: _tp.Optional[float],
         with_curtailment_path: bool = True,
+        with_pv: bool = True,
+        with_feed_in_sink: bool = True,
 ) -> _pl.Path:
     """
     Copy the basic CSV example and adapt it for the feed-in tests.
@@ -30,6 +32,8 @@ def create_scenario(
     :param tmp_path: temporary folder provided by pytest.
     :param feed_in_limit: value for the column feed_in_limit of the PV, or None to leave out the column.
     :param with_curtailment_path: add an excess sink on electricityProdBus so that PV can be curtailed.
+    :param with_pv: keep the PV row in the solar input; False removes it (the building has no PV).
+    :param with_feed_in_sink: keep the excess sink (feed-in) on electricityBus; False switches it off.
     :return: path to the adapted scenario folder.
     """
     scenario_dir = tmp_path / "scenario"
@@ -50,7 +54,15 @@ def create_scenario(
     if feed_in_limit is not None:
         solar[_ent.SolarLabels.feed_in_limit] = float("nan")
         solar.loc[is_pv, _ent.SolarLabels.feed_in_limit] = feed_in_limit
+    if not with_pv:
+        solar = solar[~is_pv]
     solar.to_csv(solar_file, index=False)
+
+    if not with_feed_in_sink:
+        buses_file = scenario_dir / "buses.csv"
+        buses = _pd.read_csv(buses_file)
+        buses.loc[buses[_ent.CommonLabels.label] == _ent.BusTypes.electricityBus, _ent.BusesLabels.excess] = 0
+        buses.to_csv(buses_file, index=False)
 
     if with_curtailment_path:
         buses_file = scenario_dir / "buses.csv"
