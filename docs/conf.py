@@ -70,7 +70,11 @@ author = "...."
 # Add any Sphinx extension module names here, as strings. They can be
 # extensions coming with Sphinx (named 'sphinx.ext.*') or your custom
 # ones.
-extensions = ["sphinx.ext.autodoc", "sphinx.ext.coverage", "sphinx.ext.napoleon", "sphinx.ext.viewcode", "recommonmark"]
+extensions = ["sphinx.ext.autodoc", "sphinx.ext.autosectionlabel", "sphinx.ext.coverage", "sphinx.ext.napoleon", "sphinx.ext.viewcode", "recommonmark"]
+# Section labels are prefixed with the document path, e.g. guide/getting_started:Installation.
+# This avoids clashes between sections with the same title in different documents.
+autosectionlabel_prefix_document = True
+
 # ,
 #    'rst2pdf.pdfbuilder'
 
